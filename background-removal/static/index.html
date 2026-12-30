@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Background removal</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+fieldset{border:0;padding:0;margin:16px 0 0}
+legend{padding:0;margin-bottom:6px;font-size:.9rem}
+fieldset label{display:block;margin-bottom:4px}
+.board{display:inline-block;max-width:100%;border-radius:8px;background:repeating-conic-gradient(#d5dad6 0 25%,#fff 0 50%) 0 0/20px 20px}
+.pictures{display:grid;gap:14px}
+figure{margin:0}figcaption{font-size:.9rem;margin-bottom:4px}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Background removal</h1>
+  <p class="soft">Cuts out the main thing in a photo. The photo stays on this computer.</p>
+</header>
+<main class="grid">
+  <section class="card">
+    <label class="drop" id="drop"><input type="file" accept="image/jpeg,image/png,image/webp,image/bmp" aria-label="Choose a photo">
+      <b>Choose a photo</b><br><span class="soft">or drop it here, up to 15 MB</span></label>
+    <div class="row" id="samples"></div>
+    <fieldset id="models"><legend>Model</legend>
+      <label><input type="radio" name="model" value="quick" checked> Quick <span class="soft" id="note-quick"></span></label>
+      <label><input type="radio" name="model" value="best"> Better edges, slower <span class="soft" id="note-best"></span></label>
+    </fieldset>
+    <fieldset id="backgrounds"><legend>New background</legend>
+      <label><input type="radio" name="background" value="transparent" checked> None (transparent)</label>
+      <label><input type="radio" name="background" value="blur"> The old one, blurred</label>
+      <label><input type="radio" name="background" value="colour"> A colour <input type="color" id="colour" value="#ffffff" aria-label="Background colour"></label>
+    </fieldset>
+    <div id="status" class="status" role="status"></div>
+  </section>
+  <section class="card">
+    <h2>Result</h2>
+    <p id="empty" class="soft">The cut-out will appear here.</p>
+    <div id="result" class="pictures" hidden>
+      <figure><figcaption class="soft" id="kept"></figcaption><span class="board"><img id="after" class="preview" alt="The photo with its new background"></span></figure>
+      <div><button id="save">Save as PNG</button></div>
+      <figure><figcaption class="soft">Your photo</figcaption><img id="before" class="preview" alt="The photo before"></figure>
+    </div>
+  </section>
+</main>
+<script src="/static/ui.js"></script>
+<script src="/static/photos.js"></script>
+<script>
+const SIZES = { quick: "5 MB", best: "224 MB" };
+let chosenFile = null, picture = null, busy = false, again = false;
+
+const chosen = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+
+function show(id, blob) {
+  URL.revokeObjectURL($(id).src);
+  $(id).src = URL.createObjectURL(blob);
+}
+
+// Say which models must be downloaded first.
+function showDownloads(done) {
+  for (const name of Object.keys(SIZES)) $("note-" + name).textContent = done.includes(name) ? "" : `(downloads ${SIZES[name]} once)`;
+}
+
+async function run() {
+  if (!chosenFile) return;
+  if (busy) { again = true; return; }          // the user changed something while the model works: run once more after it
+  busy = true;
+  const form = new FormData();
+  const model = chosen("model"), background = chosen("background");
+  form.append("file", chosenFile);
+  form.append("model", model);
+  form.append("background", background === "colour" ? $("colour").value : background);
+  setStatus("Working. The first photo takes longer, because the model may have to be downloaded.", "busy");
+  try {
+    const reply = await callApi("/api/remove", { method: "POST", body: form });
+    picture = await reply.blob();
+    show("before", chosenFile);
+    show("after", picture);
+    $("kept").textContent = `${Math.round(reply.headers.get("X-Kept") * 100)}% of the photo was kept`;
+    $("note-" + model).textContent = "";
+    $("result").hidden = false;
+    $("empty").hidden = true;
+    setStatus("Done.");
+  } catch (error) { setStatus(error.message, "error"); }
+  busy = false;
+  if (again) { again = false; run(); }
+}
+
+function choose(file) {
+  chosenFile = file;
+  run();
+}
+
+setupDrop("drop", choose);
+$("models").addEventListener("change", run);
+$("backgrounds").addEventListener("change", (event) => {
+  if (event.target === $("colour")) document.querySelector("input[value=colour]").checked = true;
+  run();
+});
+$("save").addEventListener("click", () => download("cut-out.png", picture));
+startPage(choose).then((info) => showDownloads(info ? info.downloaded : []));
+</script>
+</body>
+</html>
