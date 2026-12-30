@@ -1,0 +1,16 @@
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.pyc
+# Models are downloaded on first use. Only the leaf model that I trained belongs in the repository.
+models/
+*.pt
+*.onnx
+!plant-disease/weights/best.pt
+# Your own photos in similar-images stay on your computer.
+*.db
+runs/
+kaggle_output/
+*.zip
+.DS_Store

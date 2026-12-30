@@ -1,0 +1,14 @@
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+numpy>=1.26
+pillow>=10.1
+# small-objects, plant-disease, tracker-comparison. It also brings PyTorch and OpenCV.
+ultralytics>=8.4.260,<9
+# background-removal
+onnxruntime>=1.18
+opencv-python>=4.9
+# similar-images
+transformers>=4.45,<6
+# tracker-comparison: finds the best pairing of tracks and real objects
+scipy>=1.11
