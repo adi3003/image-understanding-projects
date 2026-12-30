@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Small objects in big photos</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+.full canvas{max-width:none}
+.key{display:inline-block;width:.9em;height:.9em;border-radius:3px;margin-right:5px;vertical-align:-.1em}
+.legend{display:flex;flex-wrap:wrap;gap:4px 18px;margin-bottom:10px;font-size:.9rem}
+#pictures h2{margin-top:18px}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Small objects in big photos</h1>
+  <p class="soft">Counts vehicles in photos taken from high above. A big photo is searched twice: as one picture, and cut into tiles. Everything runs on this computer.</p>
+</header>
+<main class="grid one">
+  <section class="card">
+    <label class="drop" id="drop"><input type="file" accept="image/jpeg,image/png,image/webp,image/bmp" aria-label="Choose a photo">
+      <b>Choose a photo from a drone or a plane</b><br><span class="soft">or drop it here, up to 15 MB and 40 megapixels</span></label>
+    <div class="row" id="samples"></div>
+    <div class="row">
+      <label class="field">Tile size in pixels
+        <select id="tile"><option>512</option><option selected>1024</option><option>2048</option></select></label>
+      <label class="field">Lowest score to use (0.05 to 0.95)
+        <input type="number" id="confidence" value="0.25" min="0.05" max="0.95" step="0.05"></label>
+    </div>
+    <div id="status" class="status" role="status"></div>
+  </section>
+  <section class="card" id="result" hidden>
+    <h2>Result</h2>
+    <div class="scroll"><table><thead><tr><th>Search</th><th class="num">Vehicles</th><th class="num">Small</th><th class="num">Large</th><th class="num">Pictures searched</th><th class="num">Doubles removed</th><th class="num">Vehicle length the model saw</th><th class="num">Seconds</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <div class="legend" style="margin-top:14px">
+      <span><i class="key" style="background:#ffc800"></i>found</span>
+      <span id="new-key"><i class="key" style="background:#ff4fd8"></i>found only with tiles</span>
+      <label><input type="checkbox" id="full"> Show in full size</label>
+      <button class="quiet" id="save">Save as CSV</button>
+    </div>
+    <div id="pictures">
+      <h2>With tiles</h2>
+      <div class="scroll"><canvas id="with-tiles" class="preview" role="img" aria-label="The photo with the vehicles found with tiles"></canvas></div>
+      <h2>As one picture</h2>
+      <div class="scroll"><canvas id="as-one" class="preview" role="img" aria-label="The photo with the vehicles found without tiles"></canvas></div>
+    </div>
+  </section>
+</main>
+<script src="/static/ui.js"></script>
+<script src="/static/photos.js"></script>
+<script>
+let chosenFile = null, tiled = null, busy = false, again = false;
+
+const centre = ({ corners }) => [0, 1].map((axis) => corners.reduce((sum, point) => sum + point[axis], 0) / 4);
+const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const longSide = ({ corners }) => Math.max(distance(corners[0], corners[1]), distance(corners[1], corners[2]));
+
+async function search(tile) {
+  const form = new FormData();
+  form.append("file", chosenFile);
+  form.append("tile", tile);
+  form.append("confidence", $("confidence").value);
+  return (await callApi("/api/search", { method: "POST", body: form })).json();
+}
+
+async function run() {
+  if (!chosenFile) return;
+  if (busy) { again = true; return; }
+  busy = true;
+  try {
+    setStatus("Searching the photo as one picture. The first search takes longer.", "busy");
+    const whole = await search(0);
+    setStatus("Searching tile by tile. This takes longer than one picture.", "busy");
+    tiled = await search($("tile").value);
+    const row = (name, data) => [name, data.vehicles.length, data.counts.small, data.counts.large, data.tiles, data.doubles_removed, data.length_for_model === null ? "" : `${data.length_for_model} px`, data.seconds];
+    fillTable("rows", [row("As one picture", whole), row("With tiles", tiled)], [1, 2, 3, 4, 5, 6, 7]);
+    // A vehicle is new when the first search has nothing at that place.
+    const isNew = (vehicle) => !whole.vehicles.some((other) => distance(centre(vehicle), centre(other)) < longSide(vehicle) / 2);
+    await drawPhoto($("with-tiles"), chosenFile, tiled, tiled.vehicles.map((item) => ({ corners: item.corners, color: isNew(item) ? "#ff4fd8" : "#ffc800", thin: true })));
+    await drawPhoto($("as-one"), chosenFile, whole, whole.vehicles.map((item) => ({ corners: item.corners, color: "#ffc800", thin: true })));
+    $("result").hidden = false;
+    setStatus("Done.");
+  } catch (error) { setStatus(error.message, "error"); }
+  busy = false;
+  if (again) { again = false; run(); }
+}
+
+function choose(file) {
+  chosenFile = file;
+  run();
+}
+
+setupDrop("drop", choose);
+$("tile").addEventListener("change", run);
+$("confidence").addEventListener("change", run);
+$("full").addEventListener("change", () => $("pictures").classList.toggle("full", $("full").checked));
+$("save").addEventListener("click", () => {
+  const rows = [["kind", "score", "centre x", "centre y"], ...tiled.vehicles.map((item) => [item.label, item.score, ...centre(item).map(Math.round)])];
+  download("vehicles.csv", rows.map((row) => row.join(",")).join("\r\n"), "text/csv");
+});
+startPage(choose);
+</script>
+</body>
+</html>
