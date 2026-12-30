@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ByteTrack or BoT-SORT</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+#video{width:100%;margin-bottom:12px}
+.explain{margin-top:14px;font-size:.92rem}
+.explain dt{font-weight:600}.explain dd{margin:0 0 6px;color:var(--soft)}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>ByteTrack or BoT-SORT?</h1>
+  <p class="soft">A tracker gives every object a number and should keep it. Here two trackers follow the same objects in the same video. Everything runs on this computer.</p>
+</header>
+<main class="grid one">
+  <section class="card">
+    <label class="drop" id="drop"><input type="file" accept="video/*" aria-label="Choose a video">
+      <b>Choose a video</b><br><span class="soft">or drop it here, up to 15 MB and 20 seconds</span></label>
+    <div class="row" id="samples"></div>
+    <div class="row">
+      <label class="field">What to follow <select id="kind"></select></label>
+      <label class="field">Labels, if you have them (MOT format) <input type="file" id="truth" accept=".txt,.csv"></label>
+      <button id="start" disabled>Start</button>
+    </div>
+    <div id="status" class="status" role="status"></div>
+  </section>
+  <section class="card" id="result" hidden>
+    <h2>Result</h2>
+    <video id="video" class="preview" controls muted playsinline></video>
+    <div class="scroll"><table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
+    <p class="soft" id="note" style="margin-top:12px"></p>
+    <dl class="explain">
+      <dt>Number changes</dt><dd>How often a real object suddenly got another number. Fewer is better.</dd>
+      <dt>IDF1</dt><dd>How much of the time each object was together with its one best number. 100% is perfect.</dd>
+      <dt>MOTA</dt><dd>Counts missed objects, false boxes and number changes together. It says more about the detector than about the tracker.</dd>
+    </dl>
+  </section>
+</main>
+<script src="/static/ui.js"></script>
+<script>
+let video = null, labels = null;
+
+function choose(file, truth = null) {
+  video = file;
+  labels = truth;
+  $("start").disabled = false;
+  setStatus(`${file.name} is ready${truth ? ", with labels" : ""}. Press Start.`);
+}
+
+// While the video is processed, ask every second how far it is.
+async function showProgress() {
+  try {
+    const { done, total } = await (await callApi("/api/progress")).json();
+    if ($("start").disabled) setStatus(total ? `Frame ${done} of ${total}` : "Starting. The first video takes longer, because the model has to be loaded.", "busy");
+  } catch { /* try again in a second */ }
+}
+
+function cells(row, values, tag) {
+  row.replaceChildren(...values.map((value, i) => {
+    const cell = document.createElement(tag);
+    cell.textContent = value;
+    if (i) cell.className = "num";
+    return cell;
+  }));
+  return row;
+}
+
+const percent = (value) => (value === null ? "" : Math.round(value * 100) + "%");
+
+async function start() {
+  const form = new FormData(), truth = $("truth").files[0] || labels;
+  form.append("file", video);
+  form.append("kind", $("kind").value);
+  if (truth) form.append("truth", truth);
+  $("start").disabled = true;
+  setStatus("Starting. The first video takes longer, because the model has to be loaded.", "busy");
+  const timer = setInterval(showProgress, 1000);
+  try {
+    const data = await (await callApi("/api/compare", { method: "POST", body: form })).json();
+    const scored = data.trackers[0].score !== null;
+    cells($("head"), ["Tracker", "Tracks", "Middle length", "Shorter than 1 s", "Time per frame", ...(scored ? ["Real objects", "Number changes", "IDF1", "MOTA"] : [])], "th");
+    $("rows").replaceChildren(...data.trackers.map((item) => cells(document.createElement("tr"), [
+      item.name, item.tracks, `${item.middle_seconds} s`, item.shorter_than_a_second, `${item.milliseconds_per_frame} ms`,
+      ...(scored ? [item.score.objects, item.score.switches, percent(item.score.idf1), percent(item.score.mota)] : []),
+    ], "td")));
+    $("note").textContent = scored
+      ? `${data.frames} frames compared with the labels.`
+      : `${data.frames} frames. Without labels nobody can say which tracker is right. As a hint: for the same objects, fewer and longer tracks are usually better.`;
+    $("video").src = data.video_url;
+    $("result").hidden = false;
+    setStatus(`Done in ${data.seconds} seconds.`);
+  } catch (error) { setStatus(error.message, "error"); }
+  clearInterval(timer);
+  $("start").disabled = false;
+}
+
+async function useSample(name) {
+  setStatus("Loading the sample.", "busy");
+  try {
+    const [clip, truth] = await Promise.all([loadSample(name + ".webm"), loadSample(name + ".txt")]);
+    $("kind").value = "birds";
+    $("truth").value = "";
+    choose(clip, truth);
+    await start();
+  } catch (error) { setStatus(error.message, "error"); }
+}
+
+setupDrop("drop", (file) => choose(file));
+$("start").addEventListener("click", start);
+(async () => {
+  try {
+    const info = await (await callApi("/api/info")).json();
+    $("kind").replaceChildren(...info.kinds.map((kind) => new Option(kind, kind)));
+    $("samples").replaceChildren(...info.samples.map((name, i) => {
+      const button = document.createElement("button");
+      button.className = "quiet";
+      button.textContent = i ? "Try the moving camera" : "Try the fixed camera";
+      button.addEventListener("click", () => useSample(name));
+      return button;
+    }));
+  } catch (error) { setStatus(error.message, "error"); }
+})();
+</script>
+</body>
+</html>
