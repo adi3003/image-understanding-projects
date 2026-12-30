@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Similar images</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
+.photos figure{margin:0;min-width:0}
+.photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block}
+.photos figcaption{display:flex;justify-content:space-between;gap:6px;font-size:.8rem;margin-top:4px}
+.photos figcaption span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.photos button{padding:2px 8px;font-size:.78rem}
+form.row input[type=text]{flex:1 1 180px}
+.group{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Similar images</h1>
+  <p class="soft">Search your photos with words or with another photo, and find photos that you have twice. Everything runs on this computer.</p>
+</header>
+<main class="grid">
+  <section class="card">
+    <h2>1. Your library: <span id="count">0</span> photos</h2>
+    <label class="drop" id="drop"><input type="file" multiple accept="image/jpeg,image/png,image/webp,image/bmp" aria-label="Add photos">
+      <b>Add photos</b><br><span class="soft">or drop them here, up to 15 MB each</span></label>
+    <div class="row">
+      <button class="quiet" id="add-samples" hidden>Add the sample photos</button>
+      <button class="quiet" id="clear">Empty the library</button>
+    </div>
+    <p class="soft" style="margin-top:12px">The library keeps small copies. Your own files are never changed.</p>
+  </section>
+  <section class="card">
+    <h2>2. Search</h2>
+    <form class="row" id="words" style="margin-top:0">
+      <input type="text" id="text" maxlength="300" placeholder="for example: a boat on water" aria-label="What are you looking for?">
+      <button>Search</button>
+    </form>
+    <div class="row">
+      <label class="button quiet"><input type="file" id="photo" accept="image/jpeg,image/png,image/webp,image/bmp" style="position:absolute;opacity:0;width:1px">Search with a photo</label>
+      <button class="quiet" id="doubles">Find doubles</button>
+      <label class="field" style="grid-auto-flow:column;align-items:center">at least <input type="number" id="limit" value="0.95" min="0.5" max="1" step="0.01" style="width:6em"> similar</label>
+    </div>
+    <div id="status" class="status" role="status"></div>
+  </section>
+  <section class="card" style="grid-column:1/-1">
+    <h2 id="title">Newest photos</h2>
+    <p id="empty" class="soft">The library is empty.</p>
+    <div id="results"></div>
+  </section>
+</main>
+<script src="/static/ui.js"></script>
+<script>
+let sampleNames = [];
+
+// One photo with its name, its score and two buttons.
+function card(photo) {
+  const figure = document.createElement("figure"), image = new Image(), caption = document.createElement("figcaption");
+  image.src = `/api/photos/${photo.id}/picture`;
+  image.alt = photo.name;
+  image.loading = "lazy";
+  const name = document.createElement("span"), score = document.createElement("span");
+  name.textContent = name.title = photo.name;
+  score.textContent = photo.score === undefined ? "" : photo.score.toFixed(2);
+  caption.append(name, score);
+  const row = document.createElement("div");
+  row.className = "row";
+  row.style.marginTop = "4px";
+  const button = (text, action) => {
+    const item = document.createElement("button");
+    item.className = "quiet";
+    item.textContent = text;
+    item.addEventListener("click", () => action().catch((error) => setStatus(error.message, "error")));
+    return item;
+  };
+  row.append(
+    button("Similar", async () => search(await (await callApi(image.src)).blob(), `Similar to ${photo.name}`)),
+    button("Remove", async () => {
+      $("count").textContent = (await (await callApi(`/api/photos/${photo.id}`, { method: "DELETE" })).json()).count;
+      figure.remove();
+    }),
+  );
+  figure.append(image, caption, row);
+  return figure;
+}
+
+function showGroups(title, groups, nothing) {
+  $("title").textContent = title;
+  $("results").replaceChildren(...groups.map((photos, i) => {
+    const box = document.createElement("div");
+    box.className = i ? "photos group" : "photos";
+    box.append(...photos.map(card));
+    return box;
+  }));
+  const shown = groups.some((photos) => photos.length);
+  $("empty").hidden = shown;
+  $("empty").textContent = nothing;
+}
+
+async function showNewest() {
+  const data = await (await callApi("/api/photos")).json();
+  $("count").textContent = data.count;
+  showGroups("Newest photos", [data.photos], "The library is empty.");
+}
+
+// Search with a text or with a photo.
+async function search(what, title) {
+  const form = new FormData();
+  form.append(typeof what === "string" ? "text" : "file", what);
+  setStatus("Searching. The first search loads the model.", "busy");
+  try {
+    const data = await (await callApi("/api/search", { method: "POST", body: form })).json();
+    showGroups(title, [data.photos], "Nothing found.");
+    setStatus("Done. The best match comes first.");
+  } catch (error) { setStatus(error.message, "error"); }
+}
+
+// Add photos one after the other, so a long list shows its progress.
+async function add(files) {
+  let known = 0, failed = "";
+  for (const [i, file] of files.entries()) {
+    setStatus(`Adding photo ${i + 1} of ${files.length}. The first one takes longer, because the model may have to be downloaded (600 MB, once).`, "busy");
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const data = await (await callApi("/api/photos", { method: "POST", body: form })).json();
+      $("count").textContent = data.count;
+      if (!data.new) known += 1;
+    } catch (error) { failed = `${file.name}: ${error.message}`; }
+  }
+  await showNewest().catch((error) => { failed = error.message; });
+  if (failed) setStatus(failed, "error");
+  else setStatus(known ? `Done. ${known} of these photos were already in the library.` : "Done.");
+}
+
+const drop = $("drop"), input = drop.querySelector("input");
+input.addEventListener("change", () => { const files = [...input.files]; input.value = ""; if (files.length) add(files); });
+["dragenter", "dragover"].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => { const files = [...e.dataTransfer.files]; if (files.length) add(files); });
+
+$("add-samples").addEventListener("click", async () => {
+  try { await add(await Promise.all(sampleNames.map(loadSample))); } catch (error) { setStatus(error.message, "error"); }
+});
+$("clear").addEventListener("click", async () => {
+  if (!confirm("Take all photos out of the library? Your own files are not touched.")) return;
+  try {
+    await callApi("/api/photos", { method: "DELETE" });
+    await showNewest();
+    setStatus("The library is empty.");
+  } catch (error) { setStatus(error.message, "error"); }
+});
+$("words").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = $("text").value.trim();
+  if (text) search(text, `Photos for "${text}"`);
+});
+$("photo").addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (file) search(file, `Similar to ${file.name}`);
+});
+$("doubles").addEventListener("click", async () => {
+  setStatus("Comparing every photo with every other photo.", "busy");
+  try {
+    const { groups } = await (await callApi("/api/doubles?limit=" + encodeURIComponent($("limit").value || "0.95"))).json();
+    showGroups("Doubles", groups, "No doubles found.");
+    setStatus(`Found ${groups.length} group${groups.length === 1 ? "" : "s"}. The numbers compare each photo with the first one of its group.`);
+  } catch (error) { setStatus(error.message, "error"); }
+});
+
+(async () => {
+  try {
+    sampleNames = (await (await callApi("/api/info")).json()).samples;
+    $("add-samples").hidden = !sampleNames.length;
+    await showNewest();
+  } catch (error) { setStatus(error.message, "error"); }
+})();
+</script>
+</body>
+</html>
