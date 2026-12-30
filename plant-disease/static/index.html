@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plant disease check</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+#photo{max-height:340px;margin-bottom:16px}
+#answer{font-size:1.3rem;font-weight:700;margin-bottom:2px}
+.bar{background:var(--line);border-radius:4px;height:10px;min-width:110px;margin-top:7px}
+.bar i{display:block;height:100%;border-radius:4px;background:var(--accent)}
+details{margin-top:14px}summary{cursor:pointer}
+dl{margin:10px 0 0;font-size:.92rem}dt{font-weight:600}dd{margin:0 0 6px;color:var(--soft)}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Plant disease check</h1>
+  <p class="soft">Choose a photo of one leaf and see which disease it may have. The photo stays on this computer.</p>
+</header>
+<main class="grid">
+  <section class="card">
+    <label class="drop" id="drop"><input type="file" accept="image/jpeg,image/png,image/webp,image/bmp" aria-label="Choose a photo of a leaf">
+      <b>Choose a photo of a leaf</b><br><span class="soft">or drop it here, up to 15 MB</span></label>
+    <div class="row" id="samples"></div>
+    <div id="status" class="status" role="status"></div>
+    <p class="soft" id="measured"></p>
+    <p class="soft">This is a first hint. Ask a plant expert before you treat or remove a plant.</p>
+    <details><summary>Plants and diseases it knows</summary><dl id="known"></dl></details>
+  </section>
+  <section class="card">
+    <h2>Result</h2>
+    <p id="empty" class="soft">The answer will appear here.</p>
+    <div id="result" hidden>
+      <img id="photo" class="preview" alt="Your photo">
+      <p id="answer"></p>
+      <p id="cause" class="soft"></p>
+      <div class="scroll"><table><thead><tr><th>Best guesses</th><th></th><th class="num">Score</th></tr></thead><tbody id="rows"></tbody></table></div>
+    </div>
+  </section>
+</main>
+<script src="/static/ui.js"></script>
+<script src="/static/photos.js"></script>
+<script>
+function makeBar(score) {
+  const bar = document.createElement("div"), fill = document.createElement("i");
+  bar.className = "bar";
+  fill.style.width = Math.round(score * 100) + "%";
+  bar.append(fill);
+  return bar;
+}
+
+const percent = (value) => Math.round(value * 100) + "%";
+
+async function check(file) {
+  const form = new FormData();
+  form.append("file", file);
+  setStatus("Looking at the leaf. The first photo takes longer.", "busy");
+  try {
+    const data = await (await callApi("/api/check", { method: "POST", body: form })).json();
+    const best = data.guesses[0];
+    URL.revokeObjectURL($("photo").src);
+    $("photo").src = URL.createObjectURL(file);
+    if (data.sure) {
+      $("answer").textContent = best.healthy ? `${best.plant}: looks healthy` : `${best.plant}: ${best.condition}`;
+      $("cause").textContent = best.healthy ? "" : `Caused by: ${best.cause}`;
+    } else {
+      $("answer").textContent = data.plant ? `${data.plant}, but I am not sure about the disease` : "Not sure";
+      $("cause").textContent = "Try a sharp photo of one leaf in good light. The best guesses are only shown as a hint.";
+    }
+    fillTable("rows", data.guesses.map((guess) => [`${guess.plant}: ${guess.condition}`, makeBar(guess.score), percent(guess.score)]), [2]);
+    $("result").hidden = false;
+    $("empty").hidden = true;
+    setStatus("Done.");
+  } catch (error) { setStatus(error.message, "error"); }
+}
+
+setupDrop("drop", check);
+startPage(check).then((info) => {
+  if (!info) return;
+  $("known").replaceChildren(...Object.entries(info.plants).flatMap(([plant, conditions]) => {
+    const name = document.createElement("dt"), list = document.createElement("dd");
+    name.textContent = plant;
+    list.textContent = conditions.join(", ");
+    return [name, list];
+  }));
+  if (info.test) $("measured").textContent = `Tested on photos it had never seen: right for ${percent(info.test.field.right)} of ${info.test.field.photos} photos from fields and gardens, and for ${percent(info.test.lab.right)} of ${info.test.lab.photos} photos taken on a table.`;
+  if (!info.ready) setStatus("The trained weights are missing. Run train.py on a GPU first, see the README.", "error");
+});
+</script>
+</body>
+</html>
